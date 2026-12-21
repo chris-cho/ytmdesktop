@@ -14,7 +14,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 0512de886f33408212108a148b12aeea60036f01
           persist-credentials: false
 
       - uses: pnpm/setup@v3
@@ -27,18 +26,11 @@ jobs:
           pnpm install --frozen-lockfile
           test -f node_modules/@xosms/xosms-darwin-arm64/xosms.darwin-arm64.node
 
-      - name: Package and check Apple Silicon binaries
-        run: |
-          pnpm make --arch arm64
-          contents="out/YouTube Music Desktop App-darwin-arm64/YouTube Music Desktop App.app/Contents"
-          lipo "$contents/MacOS/youtube-music-desktop-app" -verify_arch arm64
-          lipo "$contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework" -verify_arch arm64
-          lipo "$contents/Resources/app.asar.unpacked/node_modules/@xosms/xosms-darwin-arm64/xosms.darwin-arm64.node" -verify_arch arm64
-          codesign --display --verbose=2 "$contents/MacOS/youtube-music-desktop-app"
-          shasum -a 256 out/make/zip/darwin/arm64/*.zip
+      - name: Package, sign and verify the extracted Apple Silicon app
+        run: bash scripts/package-apple-silicon.sh
 
       - uses: actions/upload-artifact@v7
         with:
           name: dist-macos-arm64
-          path: out/make/zip/darwin/arm64/*.zip
+          path: out/make/zip/darwin/arm64/YTMDesktop-Apple-Silicon.zip
           if-no-files-found: error
