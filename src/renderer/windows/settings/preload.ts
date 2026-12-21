@@ -3,7 +3,7 @@
 
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import Store from "../../store-ipc/store";
-import { MemoryStoreSchema, StoreSchema } from "~shared/store/schema";
+import { AudioOutputState, MemoryStoreSchema, StoreSchema } from "~shared/store/schema";
 import MemoryStore from "../../store-ipc/memory-store";
 import { WindowsEventArguments } from "~shared/types";
 
@@ -24,6 +24,10 @@ contextBridge.exposeInMainWorld("ytmd", {
   isDarwin: process.platform === "darwin",
   isLinux: process.platform === "linux",
   isWindows: process.platform === "win32",
+  watchAudioOutput: (active: boolean) => ipcRenderer.send("audioOutput:watch", active),
+  onAudioOutput: (callback: (state?: AudioOutputState) => void) => {
+    ipcRenderer.on("audioOutput:state", (_, state) => callback(state));
+  },
   memoryStore: {
     set: (key: string, value: unknown) => memoryStore.set(key, value),
     get: async (key: keyof MemoryStoreSchema) => await memoryStore.get(key),

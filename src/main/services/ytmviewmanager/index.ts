@@ -7,8 +7,10 @@ import ConfigStore from "../configstore";
 import { AppView } from "../windowmanager/appview";
 import StateManager from "../statemanager";
 import MemoryStore from "../memorystore";
-import { MemoryStoreSchema } from "~shared/store/schema";
+import { AudioOutputState, MemoryStoreSchema } from "~shared/store/schema";
 import AppWindowManager from "../windowmanager";
+
+const ytmPartition = app.isPackaged ? "persist:ytmview" : "persist:ytmview-dev";
 
 export type YTMViewManagerEventMap = {
   "status-changed": [];
@@ -60,6 +62,7 @@ export default class YTMViewManager extends EventEmitterService<YTMViewManagerEv
   ];
 
   private ytmView?: AppView;
+  private outputPicker?: Electron.WebContents;
   private hooksReady = false;
   private hookError: Error | null = null;
   private setupCompletionFlags = 0;
@@ -95,23 +98,19 @@ export default class YTMViewManager extends EventEmitterService<YTMViewManagerEv
     });
 
     //#region Permission handlers
-    session.fromPartition("persist:ytmview").setPermissionCheckHandler((webContents, permission) => {
-      if (webContents == this.ytmView?.webContents) {
-        if (permission === "fullscreen") {
-          return true;
-        }
-      }
-
-      return false;
+    const ytmSession = session.fromPartition(ytmPartition);
+    const allowed = (contents: Electron.WebContents | null, permission: string, isMainFrame: boolean, url: string) => {
+      if (!contents || contents !== this.ytmView?.webContents) return false;
+      if (permission === "fullscreen") return true;
+      // Output selection does not require microphone or camera access.
+      if (permission !== "speaker-selection" || !isMainFrame || URL.parse(url)?.origin !== "https://music.youtube.com") return false;
+      return !!this.outputPicker || !!configStore.get("playback.audioOutputId");
+    };
+    ytmSession.setPermissionCheckHandler((contents, permission, origin, details) => {
+      return allowed(contents, permission, details.isMainFrame, origin);
     });
-    session.fromPartition("persist:ytmview").setPermissionRequestHandler((webContents, permission, callback) => {
-      if (webContents == this.ytmView?.webContents) {
-        if (permission === "fullscreen") {
-          return callback(true);
-        }
-      }
-
-      return callback(false);
+    ytmSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+      callback(allowed(contents, permission, details.isMainFrame, details.requestingUrl));
     });
     //#endregion
   }
@@ -120,6 +119,28 @@ export default class YTMViewManager extends EventEmitterService<YTMViewManagerEv
 
   public isInitialized() {
     return this.initialized;
+  }
+
+  // The player origin owns device IDs. Share its list only with the open Playback tab.
+  public bindAudioOutputSettings(settings: Electron.WebContents) {
+    const watch = (active: boolean) => {
+      const player = this.ytmView?.webContents;
+      if (player && !player.isDestroyed()) player.send("audioOutput:watch", active);
+    };
+    const stop = () => {
+      if (this.outputPicker !== settings) return;
+      this.outputPicker = undefined;
+      watch(false);
+    };
+    settings.ipc.on("audioOutput:watch", (event, active: boolean) => {
+      if (event.senderFrame !== settings.mainFrame) return;
+      if (active !== true) return stop();
+      this.outputPicker = settings;
+      watch(true);
+    });
+    settings.on("did-navigate", stop);
+    settings.on("render-process-gone", stop);
+    settings.once("destroyed", stop);
   }
 
   public createView() {
@@ -159,7 +180,7 @@ export default class YTMViewManager extends EventEmitterService<YTMViewManagerEv
         webPreferences: {
           sandbox: true,
           contextIsolation: true,
-          partition: app.isPackaged ? "persist:ytmview" : "persist:ytmview-dev",
+          partition: ytmPartition,
           preload: path.join(__dirname, `../preload/windows/ytmview/preload.cjs`),
           devTools: !app.isPackaged ? true : configStore.get("developer.enableDevTools"),
           autoplayPolicy:
@@ -174,6 +195,7 @@ export default class YTMViewManager extends EventEmitterService<YTMViewManagerEv
       this.ytmView!.webContents!.setZoomFactor(configStore.get("appearance.zoom") / 100);
       const url = new URL(this.ytmView!.webContents!.getURL());
       if (url.hostname === "music.youtube.com") {
+        if (this.outputPicker) this.ytmView!.webContents!.send("audioOutput:watch", true);
         this.setStatus(YTMViewStatus.Hooking);
       } else {
         this.hooksReady = true;
@@ -182,6 +204,7 @@ export default class YTMViewManager extends EventEmitterService<YTMViewManagerEv
       }
     });
     this.ytmView.on("recreated", () => {
+      this.outputPicker?.send("audioOutput:state", undefined);
       this.hooksReady = false;
       this.hookError = null;
       this.setStatus(YTMViewStatus.Loading);
@@ -207,6 +230,7 @@ export default class YTMViewManager extends EventEmitterService<YTMViewManagerEv
       });
     });
     this.ytmView.on("webcontents-did-navigate", () => {
+      this.outputPicker?.send("audioOutput:state", undefined);
       const url = this.ytmView!.webContents!.getURL();
       const urlObj = new URL(url);
       if (urlObj.hostname === "music.youtube.com") {
@@ -392,13 +416,20 @@ export default class YTMViewManager extends EventEmitterService<YTMViewManagerEv
         event.preventDefault();
       }
     });
-    this.ytmView.on("webcontents-did-fail-load", (event, errorCode, errorDescription) => {
+    this.ytmView.on("webcontents-did-fail-load", (_event, errorCode, errorDescription, _url, isMainFrame) => {
+      if (!isMainFrame) return;
+      this.outputPicker?.send("audioOutput:state", undefined);
       this.setLoadError(errorCode, errorDescription);
       this.setStatus(YTMViewStatus.LoadFailed);
     });
     this.setWindowOpenHandler();
 
     // YTM View IPC
+    this.ytmView.ipcOn("audioOutput:state", (event, state: AudioOutputState) => {
+      if (!this.outputPicker || event.sender !== this.ytmView?.webContents) return;
+      if (event.senderFrame !== event.sender.mainFrame || URL.parse(event.senderFrame.url)?.origin !== "https://music.youtube.com") return;
+      this.outputPicker.send("audioOutput:state", state);
+    });
     this.ytmView.ipcOn("ytmView:ready", async (_event, setupCompletionFlags) => {
       this.hooksReady = true;
       this.setupCompletionFlags = setupCompletionFlags;

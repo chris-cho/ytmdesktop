@@ -111,6 +111,7 @@ function select(optionKey: string) {
     <input
       v-if="type !== 'file' && type !== 'range' && type !== 'select' && type !== 'custom'"
       v-model="value"
+      :aria-label="props.name"
       :disabled="disabled"
       :type="props.type"
       @change="$emit('change', $event)"

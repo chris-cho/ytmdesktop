@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import KeybindInput from "../../components/KeybindInput.vue";
 import YTMDSetting from "../../components/YTMDSetting.vue";
-import { StoreSchema, TrayIconStyle } from "~shared/store/schema";
+import { AudioOutputState, StoreSchema, TrayIconStyle } from "~shared/store/schema";
 import { AuthToken } from "~shared/integrations/companion-server/types";
 import logo from "~assets/icons/ytmd.png";
 
@@ -18,6 +18,14 @@ const processVersions = window.ytmd.processVersions;
 const isDarwin = window.ytmd.isDarwin;
 const isLinux = window.ytmd.isLinux;
 
+const tabs = [
+  { id: 1, label: "General", icon: "settings_applications" },
+  { id: 2, label: "Appearance", icon: "brush" },
+  { id: 3, label: "Playback", icon: "music_note" },
+  { id: 4, label: "Integrations", icon: "wifi_tethering" },
+  { id: 5, label: "Shortcuts", icon: "keyboard" },
+  { id: 99, label: "About", icon: "info" }
+];
 const currentTab = ref(1);
 const requiresRestart = ref(false);
 const checkingForUpdate = ref(false);
@@ -50,6 +58,8 @@ const customCSSPath = ref<string>(appearance.customCSSPath);
 const zoom = ref<number>(appearance.zoom);
 const trayIconStyle = ref<number>(appearance.trayIconStyle);
 
+const audioOutputId = ref(playback.audioOutputId ?? "");
+const pauseOnOutputDisconnect = ref<boolean>(playback.pauseOnOutputDisconnect ?? false);
 const continueWhereYouLeftOff = ref<boolean>(playback.continueWhereYouLeftOff);
 const continueWhereYouLeftOffPaused = ref<boolean>(playback.continueWhereYouLeftOffPaused);
 const enableSpeakerFill = ref<boolean>(playback.enableSpeakerFill);
@@ -57,9 +67,22 @@ const progressInTaskbar = ref<boolean>(playback.progressInTaskbar);
 const ratioVolume = ref<boolean>(playback.ratioVolume);
 
 const companionServerEnabled = ref<boolean>(integrations.companionServerEnabled);
-const companionServerAuthTokens = ref<AuthToken[]>(
-  safeStorageAvailable.value ? (JSON.parse(await safeStorage.decryptString(integrations.companionServerAuthTokens)) ?? []) : []
-);
+// An unreadable token list must never be treated as an empty, editable list.
+async function readCompanionTokens(encrypted: string | null): Promise<AuthToken[] | null> {
+  if (!safeStorageAvailable.value) return null;
+  if (encrypted == null) return [];
+  try {
+    const tokens = JSON.parse(await safeStorage.decryptString(encrypted));
+    const fields = ["appId", "appName", "appVersion", "id", "token"];
+    if (!Array.isArray(tokens) || !tokens.every(token => fields.every(field => typeof token?.[field] === "string"))) return null;
+    return tokens;
+  } catch {
+    return null;
+  }
+}
+
+let companionTokenBlob = integrations.companionServerAuthTokens;
+const companionServerAuthTokens = ref<AuthToken[] | null>(await readCompanionTokens(companionTokenBlob));
 const companionServerCORSWildcardEnabled = ref<boolean>(integrations.companionServerCORSWildcardEnabled);
 const discordPresenceEnabled = ref<boolean>(integrations.discordPresenceEnabled);
 const lastFMEnabled = ref<boolean>(integrations.lastFMEnabled);
@@ -79,7 +102,7 @@ const shortcutToggleRepeat = ref<string>(shortcuts.toggleRepeat);
 const lastFMSessionKey = ref<string>(lastFM.sessionKey);
 const scrobblePercent = ref<number>(lastFM.scrobblePercent);
 
-store.onDidAnyChange(async newState => {
+store.onDidAnyChange(newState => {
   disableHardwareAcceleration.value = newState.general.disableHardwareAcceleration;
   hideToTrayOnClose.value = newState.general.hideToTrayOnClose;
   showNotificationOnSongChange.value = newState.general.showNotificationOnSongChange;
@@ -92,6 +115,8 @@ store.onDidAnyChange(async newState => {
   zoom.value = newState.appearance.zoom;
   trayIconStyle.value = newState.appearance.trayIconStyle;
 
+  audioOutputId.value = newState.playback.audioOutputId ?? "";
+  pauseOnOutputDisconnect.value = newState.playback.pauseOnOutputDisconnect ?? false;
   continueWhereYouLeftOff.value = newState.playback.continueWhereYouLeftOff;
   continueWhereYouLeftOffPaused.value = newState.playback.continueWhereYouLeftOffPaused;
   enableSpeakerFill.value = newState.playback.enableSpeakerFill;
@@ -99,9 +124,14 @@ store.onDidAnyChange(async newState => {
   ratioVolume.value = newState.playback.ratioVolume;
 
   companionServerEnabled.value = newState.integrations.companionServerEnabled;
-  companionServerAuthTokens.value = safeStorageAvailable.value
-    ? (JSON.parse(await safeStorage.decryptString(newState.integrations.companionServerAuthTokens)) ?? [])
-    : [];
+  const encrypted = newState.integrations.companionServerAuthTokens;
+  if (encrypted !== companionTokenBlob) {
+    companionTokenBlob = encrypted;
+    companionServerAuthTokens.value = null;
+    void readCompanionTokens(encrypted).then(tokens => {
+      if (encrypted === companionTokenBlob) companionServerAuthTokens.value = tokens;
+    });
+  }
   companionServerCORSWildcardEnabled.value = newState.integrations.companionServerCORSWildcardEnabled;
   discordPresenceEnabled.value = newState.integrations.discordPresenceEnabled;
   lastFMEnabled.value = newState.integrations.lastFMEnabled;
@@ -139,6 +169,27 @@ const companionServerAuthWindowEnabled = ref<boolean>(await memoryStore.get("com
 const autoUpdaterDisabled = ref<boolean>(await memoryStore.get("autoUpdaterDisabled"));
 
 const lastFMAuthenticationStep = ref<number>(await memoryStore.get("lastFMAuthenticationStep"));
+
+const audioOutput = ref<AudioOutputState>();
+window.ytmd.onAudioOutput(state => {
+  audioOutput.value = state;
+});
+function refreshAudioOutput() {
+  audioOutput.value = undefined;
+  window.ytmd.watchAudioOutput(true);
+}
+const selectedOutput = computed(() => audioOutput.value?.devices.find(device => device.id === audioOutputId.value));
+const audioOutputHint = computed(() => {
+  if (!audioOutput.value) return "Waiting for YouTube Music to list speakers.";
+  if (audioOutput.value.error) return audioOutput.value.error;
+  if (audioOutputId.value && !selectedOutput.value) {
+    return pauseOnOutputDisconnect.value
+      ? "Speaker unavailable. Reconnect it or choose another output, then press Play."
+      : "Using the system default until your device reconnects.";
+  }
+  if (!audioOutput.value.devices.length) return "No other audio outputs found.";
+  return "Only affects YouTube Music.";
+});
 
 memoryStore.onStateChanged(newState => {
   discordPresenceConnectionFailed.value = newState.discordPresenceConnectionFailed;
@@ -234,13 +285,12 @@ async function restartDiscordPresence() {
 }
 
 async function deleteCompanionAuthToken(appId: string) {
-  const index = companionServerAuthTokens.value.findIndex(token => token.appId === appId);
-  if (index > -1) {
-    companionServerAuthTokens.value.splice(index, 1);
-  }
-
-  if (safeStorageAvailable.value)
-    store.set("integrations.companionServerAuthTokens", await safeStorage.encryptString(JSON.stringify(companionServerAuthTokens.value)));
+  const tokens = companionServerAuthTokens.value;
+  if (!tokens || !safeStorageAvailable.value) return;
+  const remaining = tokens.filter(token => token.appId !== appId);
+  if (remaining.length === tokens.length) return;
+  const encrypted = await safeStorage.encryptString(JSON.stringify(remaining));
+  if (tokens === companionServerAuthTokens.value && safeStorageAvailable.value) store.set("integrations.companionServerAuthTokens", encrypted);
 }
 
 function removeCustomCSSPath() {
@@ -248,6 +298,8 @@ function removeCustomCSSPath() {
 }
 
 function changeTab(newTab: number) {
+  if (newTab === 3) refreshAudioOutput();
+  else if (currentTab.value === 3) window.ytmd.watchAudioOutput(false);
   currentTab.value = newTab;
 }
 
@@ -279,45 +331,17 @@ function stepLastFMAuth() {
 <template>
   <div class="settings-container">
     <div class="content-container">
-      <ul class="sidebar">
-        <li
-          :class="{ active: currentTab === 1 }"
-          @click="changeTab(1)"
+      <nav class="sidebar" aria-label="Settings">
+        <button
+          v-for="tab in tabs"
+          :key="tab.id"
+          type="button"
+          :aria-current="currentTab === tab.id ? 'page' : undefined"
+          @click="changeTab(tab.id)"
         >
-          <span class="material-symbols-outlined">settings_applications</span>General
-        </li>
-        <li
-          :class="{ active: currentTab === 2 }"
-          @click="changeTab(2)"
-        >
-          <span class="material-symbols-outlined">brush</span>Appearance
-        </li>
-        <li
-          :class="{ active: currentTab === 3 }"
-          @click="changeTab(3)"
-        >
-          <span class="material-symbols-outlined">music_note</span>Playback
-        </li>
-        <li
-          :class="{ active: currentTab === 4 }"
-          @click="changeTab(4)"
-        >
-          <span class="material-symbols-outlined">wifi_tethering</span>Integrations
-        </li>
-        <li
-          :class="{ active: currentTab === 5 }"
-          @click="changeTab(5)"
-        >
-          <span class="material-symbols-outlined">keyboard</span>Shortcuts
-        </li>
-        <span class="push" />
-        <li
-          :class="{ active: currentTab === 99 }"
-          @click="changeTab(99)"
-        >
-          <span class="material-symbols-outlined">info</span>About
-        </li>
-      </ul>
+          <span class="material-symbols-outlined" aria-hidden="true">{{ tab.icon }}</span>{{ tab.label }}
+        </button>
+      </nav>
       <div class="content">
         <div
           v-if="requiresRestart"
@@ -419,6 +443,53 @@ function stepLastFMAuth() {
           v-if="currentTab === 3"
           class="playback-tab"
         >
+          <div class="setting audio-output">
+            <div class="name-with-description">
+              <p class="name"><label for="audio-output">Audio output</label></p>
+              <p
+                id="audio-output-hint"
+                class="description"
+                role="status"
+              >{{ audioOutputHint }}</p>
+            </div>
+            <div class="output-controls">
+              <select
+                id="audio-output"
+                v-model="audioOutputId"
+                aria-describedby="audio-output-hint"
+                :title="selectedOutput?.label"
+                @change="store.set('playback.audioOutputId', audioOutputId)"
+              >
+                <option value="">System default</option>
+                <option
+                  v-if="audioOutputId && !selectedOutput"
+                  :value="audioOutputId"
+                  disabled
+                >{{ audioOutput ? "Saved device (unavailable)" : "Saved device" }}</option>
+                <option
+                  v-for="device in audioOutput?.devices"
+                  :key="device.id"
+                  :value="device.id"
+                >{{ device.label }}</option>
+              </select>
+              <button
+                type="button"
+                class="refresh-output material-symbols-outlined"
+                aria-label="Refresh speakers and retry selection"
+                title="Refresh speakers and retry selection"
+                @click="refreshAudioOutput"
+              >refresh</button>
+            </div>
+          </div>
+          <YTMDSetting
+            v-if="audioOutputId"
+            v-model="pauseOnOutputDisconnect"
+            type="checkbox"
+            indented
+            name="Pause when selected speaker disconnects"
+            description="Music stays paused after reconnection until you press Play."
+            @change="store.set('playback.pauseOnOutputDisconnect', pauseOnOutputDisconnect)"
+          />
           <YTMDSetting
             v-model="continueWhereYouLeftOff"
             name="Continue where you left off"
@@ -482,11 +553,13 @@ function stepLastFMAuth() {
             type="checkbox"
             indented
             name="Enable companion authorization"
+            :disabled="companionServerAuthTokens === null"
+            disabled-message="Saved companion authorizations could not be read. Reopen Settings to try again."
             description="Automatically disables after the first successful authorization or 5 minutes has passed"
             @change="memorySettingsChanged"
           />
           <YTMDSetting
-            v-if="companionServerEnabled && safeStorageAvailable"
+            v-if="companionServerEnabled && safeStorageAvailable && companionServerAuthTokens !== null"
             type="custom"
             flex-column
             indented
@@ -530,7 +603,7 @@ function stepLastFMAuth() {
               v-if="companionServerAuthTokens.length === 0"
               class="no-authorized-companions"
             >
-              <td>No authorized companions</td>
+              No authorized companions
             </div>
           </YTMDSetting>
           <YTMDSetting
@@ -883,7 +956,6 @@ function stepLastFMAuth() {
 .sidebar {
   width: 25%;
   min-width: 25%;
-  list-style-type: none;
   margin: unset;
   padding: unset;
   height: 100%;
@@ -892,7 +964,11 @@ function stepLastFMAuth() {
   flex-direction: column;
 }
 
-.sidebar li {
+.sidebar button {
+  margin: 0;
+  background: transparent;
+  border-radius: 0;
+  font: inherit;
   display: flex;
   align-items: center;
   padding: 16px;
@@ -900,7 +976,7 @@ function stepLastFMAuth() {
   color: #bbbbbb;
 }
 
-.sidebar li .material-symbols-outlined {
+.sidebar button .material-symbols-outlined {
   font-size: 28px;
   font-variation-settings:
     "FILL" 0,
@@ -909,21 +985,27 @@ function stepLastFMAuth() {
     "opsz" 28;
 }
 
-.sidebar li:hover {
+.sidebar button:hover {
   background-color: #111111;
 }
 
-.sidebar li.active {
+.sidebar button[aria-current] {
   background-color: #212121;
   color: #eeeeee;
 }
 
-.sidebar li .material-symbols-outlined {
+.sidebar button .material-symbols-outlined {
   margin-right: 8px;
 }
 
-.sidebar .push {
-  flex-grow: 1;
+.sidebar button:last-child {
+  margin-top: auto;
+}
+
+.sidebar button:focus-visible,
+.output-controls :focus-visible {
+  outline: 2px solid #eeeeee;
+  outline-offset: -2px;
 }
 
 .setting {
@@ -945,6 +1027,49 @@ function stepLastFMAuth() {
 .name-with-description .description {
   margin-top: 4px;
   color: #969696;
+}
+
+.audio-output {
+  gap: 12px;
+}
+
+.output-controls {
+  display: flex;
+  gap: 6px;
+  width: 260px;
+  max-width: 50%;
+  flex-shrink: 0;
+}
+
+.audio-output select {
+  color-scheme: dark;
+  flex: 1;
+  min-width: 0;
+  background-color: #212121;
+  color: inherit;
+  font: inherit;
+  padding: 8px;
+  border: 1px solid #414141;
+  border-radius: 4px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.refresh-output {
+  margin: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  background: transparent;
+  border: 1px solid #414141;
+  border-radius: 4px;
+  color: inherit;
+  cursor: pointer;
+}
+
+.refresh-output:hover {
+  background: #212121;
 }
 
 .about-tab {

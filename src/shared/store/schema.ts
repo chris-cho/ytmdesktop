@@ -24,6 +24,8 @@ export type StoreSchema = {
     trayIconStyle: TrayIconStyle;
   };
   playback: {
+    audioOutputId: string;
+    pauseOnOutputDisconnect: boolean;
     continueWhereYouLeftOff: boolean;
     continueWhereYouLeftOffPaused: boolean;
     enableSpeakerFill: boolean;
@@ -65,6 +67,11 @@ export type StoreSchema = {
   developer: {
     enableDevTools: boolean;
   };
+};
+
+export type AudioOutputState = {
+  devices: { id: string; label: string }[];
+  error: string | null;
 };
 
 export type MemoryStoreSchema = {

@@ -16,7 +16,42 @@ TODO: Write guides for v2. While these may still be helpful they are geared towa
 2. [FAQ](https://github.com/ytmdesktop/ytmdesktop/wiki/FAQ)
 -->
 
-# ⬇️ Download at
+## Audio output in this fork
+
+Open **Settings → Playback → Audio output** and choose a connected speaker, headset, or monitor. Only YouTube Music changes outputs. Choose **System default** to follow your computer’s sound settings again.
+
+The app saves the selection locally and works with audio outputs exposed by your operating system. It does not require microphone access.
+
+After selecting a specific output, you can turn on **Pause when selected speaker disconnects**.
+
+- **Off (default)** — Music continues through the system default and switches back when your speaker returns.
+- **On** — When the app detects the speaker is missing or cannot switch to it, playback pauses. Reconnect the speaker or choose a different output, then press **Play**. Reconnecting alone never starts playback.
+
+If a speaker is missing or the switch fails, use the refresh button beside the picker. Identical device names get numbered in the order the system lists them. The app remembers the device ID, so you may need to reselect the device when switching between development and packaged builds.
+
+## Build this fork
+
+Use [Git](https://git-scm.com), [Node.js 24](https://nodejs.org/en/download/) and [pnpm](https://pnpm.io/installation). Build on the target operating system. For Apple Silicon, use a Mac with the Xcode command line tools installed.
+
+```sh
+git clone --branch feature/audio-output https://github.com/chris-cho/ytmdesktop.git
+cd ytmdesktop
+pnpm install --frozen-lockfile
+pnpm package
+```
+
+Open the app in `out/`. For development use `pnpm start`. To build installers use `pnpm make`.
+
+### Verify the audio output feature
+
+After packaging, run `pnpm typecheck` and `pnpm exec electron scripts/test-audio-output.cjs`. On headless Linux use `pnpm exec electron --ozone-platform=headless --disable-gpu scripts/test-audio-output.cjs`. These checks use synthetic audio and virtual devices.
+
+For a hardware check, play audio in a separate app on the main monitor and start a song in YTMDesktop. Switch to a second speaker, skip a track and restart YTMDesktop. Verify the separate app stays on the monitor. Disconnect and reconnect the speaker with each setting above. Check that the separate app keeps playing and that choosing **System default** clears the speaker preference.
+
+## Upstream downloads
+
+The following downloads are for the original project. Build this branch for the speaker picker.
+
 <a href="https://repology.org/project/ytmdesktop/versions">
 	<img type="image/svg" align="right" src="https://repology.org/badge/vertical-allrepos/ytmdesktop.svg" alt="Packaging status"/>
 </a>
@@ -42,28 +77,7 @@ TODO: Write guides for v2. While these may still be helpful they are geared towa
 - Brew: ```brew install --cask ytmdesktop-youtube-music``` (Community Maintained)
 - Binaries: <https://github.com/ytmdesktop/ytmdesktop/releases>
 
-# Developing
-To clone and run this repository you'll need [Git](https://git-scm.com) and [Node.js (v20)](https://nodejs.org/en/download/) (which comes with [npm](http://npmjs.com)) installed on your computer. From your command line:
-
-```sh
-# Clone this repository
-git clone https://github.com/ytmdesktop/ytmdesktop.git
-# Go into the directory
-cd ytmdesktop
-```
-##### And:
-```sh
-# If you do not have Yarn Installed / New to Node as a whole you can enable Yarn with:
-corepack enable
-
-# Install dependencies
-yarn install
-# Run the app
-yarn start
-```
-
-# Building the Project
-To build for your platform you need to run `yarn make`, however please see the information below regarding the required additionally Software, Tools and Packages which are needed to successfully package into a nice installer file.
+## Installer prerequisites
 
 ## Windows
 To download the full suite of Tools/Software needed to build the app it is recommended to install the suite of build tools that electron provide which includes Visual Studio, Python and other tools.

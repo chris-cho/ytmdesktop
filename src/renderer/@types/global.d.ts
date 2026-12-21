@@ -1,6 +1,6 @@
 import { WindowsEventArguments, YTMViewStatus } from "~shared/types";
 import Store from "../store-ipc/store";
-import { StoreSchema, MemoryStoreSchema } from "~shared/store/schema";
+import { AudioOutputState, MemoryStoreSchema, StoreSchema } from "~shared/store/schema";
 import MemoryStore from "../store-ipc/memory-store";
 import { PlayerState } from "~shared/playerstatestore/types";
 
@@ -8,6 +8,8 @@ declare global {
   interface Window {
     ytmd: {
       // Settings specific
+      watchAudioOutput(active: boolean): void;
+      onAudioOutput(callback: (state?: AudioOutputState) => void): void;
       isDarwin: boolean;
       isLinux: boolean;
       isWindows: boolean;

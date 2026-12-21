@@ -2,7 +2,7 @@ import Conf from "conf";
 import { app, ipcMain } from "electron";
 import log from "electron-log";
 import { StoreSchema, TrayIconStyle } from "~shared/store/schema";
-import { DependencyConstructor, Paths, ValueAtPath } from "~shared/types";
+import { DependencyConstructor } from "~shared/types";
 import Service from "../service";
 import AppWindowManager from "../windowmanager";
 
@@ -42,6 +42,8 @@ export default class ConfigStore extends Service {
           trayIconStyle: TrayIconStyle.Auto
         },
         playback: {
+          audioOutputId: "",
+          pauseOnOutputDisconnect: false,
           continueWhereYouLeftOff: true,
           continueWhereYouLeftOffPaused: true,
           enableSpeakerFill: false,
@@ -205,7 +207,8 @@ export default class ConfigStore extends Service {
   }
 
   // TODO: This should probably be moved somewhere else as this isn't the job of the config store
-  private reconcileConfig(newState: Readonly<StoreSchema>, _oldState?: Readonly<StoreSchema> | undefined) {
+  private reconcileConfig(newState: Readonly<StoreSchema>, oldState?: Readonly<StoreSchema>) {
+    if (oldState?.general.startOnBoot === newState.general.startOnBoot) return;
     app.setLoginItemSettings({
       openAtLogin: newState.general.startOnBoot
     });

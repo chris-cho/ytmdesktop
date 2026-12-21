@@ -16,10 +16,17 @@ if (window.location.hostname !== "music.youtube.com") {
 import { ipcRenderer, webFrame } from "electron";
 import Store from "../store-ipc/store";
 import { StoreSchema } from "~shared/store/schema";
+import { startAudioOutput } from "./audio-output";
 
 import scriptsRaw from "./scripts?raw";
 
 const store = new Store<StoreSchema>();
+
+// Start before the player hooks so the first track and degraded mode use the same output.
+if (window.location.origin === "https://music.youtube.com") {
+  const watchOutput = startAudioOutput(store, state => ipcRenderer.send("audioOutput:state", state));
+  ipcRenderer.on("audioOutput:watch", (_, active: boolean) => watchOutput(active));
+}
 
 let protectedApiBound = false;
 window.addEventListener("message", async event => {
