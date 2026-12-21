@@ -31,9 +31,9 @@ jobs:
         run: |
           pnpm make --arch arm64
           contents="out/YouTube Music Desktop App-darwin-arm64/YouTube Music Desktop App.app/Contents"
-          lipo -verify_arch arm64 "$contents/MacOS/youtube-music-desktop-app"
-          lipo -verify_arch arm64 "$contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework"
-          lipo -verify_arch arm64 "$contents/Resources/app.asar.unpacked/node_modules/@xosms/xosms-darwin-arm64/xosms.darwin-arm64.node"
+          lipo "$contents/MacOS/youtube-music-desktop-app" -verify_arch arm64
+          lipo "$contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework" -verify_arch arm64
+          lipo "$contents/Resources/app.asar.unpacked/node_modules/@xosms/xosms-darwin-arm64/xosms.darwin-arm64.node" -verify_arch arm64
           codesign --display --verbose=2 "$contents/MacOS/youtube-music-desktop-app"
           shasum -a 256 out/make/zip/darwin/arm64/*.zip
 
