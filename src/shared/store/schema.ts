@@ -25,6 +25,7 @@ export type StoreSchema = {
   };
   playback: {
     audioOutputId: string;
+    pauseOnOutputDisconnect: boolean;
     continueWhereYouLeftOff: boolean;
     continueWhereYouLeftOffPaused: boolean;
     enableSpeakerFill: boolean;

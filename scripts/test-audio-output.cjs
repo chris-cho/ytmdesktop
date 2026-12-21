@@ -83,6 +83,14 @@ async function run() {
     playback.audioOutputId = id;
     player.send("configStore:stateChanged", { playback });
   };
+  const setPauseOnDisconnect = (enabled) => {
+    playback.pauseOnOutputDisconnect = enabled;
+    player.send("configStore:stateChanged", { playback });
+  };
+  const paused = () =>
+    player.executeJavaScript(
+      '[...document.querySelectorAll("video, audio")].every(el => el.paused)',
+    );
   const routedTo = (id) =>
     player.executeJavaScript(`
     (() => {
@@ -137,8 +145,6 @@ async function run() {
     await other.executeJavaScript('document.querySelector("video").sinkId'),
     "",
   );
-  control.destroy();
-
   // A framework may start playback off-DOM. Its loadstart and play events
   // have already fired when the new subtree becomes visible to the preload.
   await player.executeJavaScript(
@@ -201,16 +207,102 @@ async function run() {
   await sleep(150);
   assert.equal(output.devices.length, 2);
   assert.ok(await routedTo(b));
-  await isolated(`
-    navigator.mediaDevices.enumerateDevices = async () => (await window.enumerate()).filter(d => d.deviceId !== ${JSON.stringify(b)});
+  const disconnect = (id) =>
+    isolated(`
+    navigator.mediaDevices.enumerateDevices = async () => (await window.enumerate()).filter(d => d.deviceId !== ${JSON.stringify(id)});
     navigator.mediaDevices.dispatchEvent(new Event("devicechange"));
   `);
-  await waitFor("disconnect falls back to default", () => routedTo(""));
-  await isolated(`
+  const reconnect = () =>
+    isolated(`
     navigator.mediaDevices.enumerateDevices = window.enumerate;
     navigator.mediaDevices.dispatchEvent(new Event("devicechange"));
   `);
+  await disconnect(b);
+  await waitFor("disconnect falls back to default", () => routedTo(""));
+  assert.equal(await paused(), false);
+  await reconnect();
   await waitFor("reconnect restores B", () => routedTo(b));
+
+  // Changing only the checkbox must take effect on the current track.
+  setPauseOnDisconnect(true);
+  await disconnect(a);
+  await waitFor(
+    "removing another speaker leaves playback alone",
+    async () =>
+      output.devices.length === 1 && !(await paused()) && (await routedTo(b)),
+  );
+  await player.executeJavaScript(
+    `
+    const audio = document.querySelector("audio");
+    audio.srcObject = document.querySelector("video").srcObject;
+    audio.play();
+  `,
+    true,
+  );
+  player.send("audioOutput:watch", false);
+  const beforeLoss = await position(other);
+  await disconnect(b);
+  await waitFor("both players pause with Settings closed", paused);
+  assert.ok(await routedTo(b));
+  await waitFor(
+    "the independent stream keeps playing on its original output",
+    async () =>
+      (await position(other)) > beforeLoss &&
+      (await other.executeJavaScript(
+        'document.querySelector("video").sinkId',
+      )) === "",
+  );
+  control.destroy();
+  await player.executeJavaScript(
+    `
+    document.querySelector("video").play().catch(error => {
+      if (error.name !== "AbortError") throw error;
+    });
+  `,
+    true,
+  );
+  await waitFor(
+    "Play cannot send music to default while the speaker is absent",
+    paused,
+  );
+  await reconnect();
+  refresh();
+  await waitFor(
+    "reconnecting leaves music paused",
+    async () =>
+      output.devices.length === 2 && (await routedTo(b)) && (await paused()),
+  );
+  await player.executeJavaScript(
+    'document.querySelector("video").play()',
+    true,
+  );
+  await waitFor(
+    "manual Play works after reconnection",
+    async () => !(await paused()) && (await routedTo(b)),
+  );
+  await disconnect(b);
+  await waitFor("a second unplug pauses again", paused);
+  choose("");
+  await waitFor(
+    "choosing System default releases the unavailable speaker",
+    () => routedTo(""),
+  );
+  await player.executeJavaScript(
+    'document.querySelector("video").play()',
+    true,
+  );
+  await waitFor(
+    "System default allows manual playback",
+    async () => !(await paused()),
+  );
+  await reconnect();
+  await waitFor(
+    "returning speaker does not override System default",
+    async () =>
+      output.devices.length === 2 && (await routedTo("")) && !(await paused()),
+  );
+  choose(b);
+  await waitFor("switching back to B succeeds", () => routedTo(b));
 
   // Fail just one element, then retry the same preference without changing it.
   await isolated(`
@@ -222,6 +314,16 @@ async function run() {
     void 0;
   `);
   choose(a);
+  await waitFor(
+    "protected switch failure pauses without falling back",
+    async () =>
+      output.error?.includes("press Play") &&
+      (await paused()) &&
+      (await player.executeJavaScript(
+        'document.querySelector("video").sinkId',
+      )) === b,
+  );
+  setPauseOnDisconnect(false);
   await waitFor(
     "partial failure returns both elements to default",
     () => output.error?.includes("retry") && routedTo(""),

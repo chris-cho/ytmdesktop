@@ -59,6 +59,7 @@ const zoom = ref<number>(appearance.zoom);
 const trayIconStyle = ref<number>(appearance.trayIconStyle);
 
 const audioOutputId = ref(playback.audioOutputId ?? "");
+const pauseOnOutputDisconnect = ref<boolean>(playback.pauseOnOutputDisconnect ?? false);
 const continueWhereYouLeftOff = ref<boolean>(playback.continueWhereYouLeftOff);
 const continueWhereYouLeftOffPaused = ref<boolean>(playback.continueWhereYouLeftOffPaused);
 const enableSpeakerFill = ref<boolean>(playback.enableSpeakerFill);
@@ -115,6 +116,7 @@ store.onDidAnyChange(newState => {
   trayIconStyle.value = newState.appearance.trayIconStyle;
 
   audioOutputId.value = newState.playback.audioOutputId ?? "";
+  pauseOnOutputDisconnect.value = newState.playback.pauseOnOutputDisconnect ?? false;
   continueWhereYouLeftOff.value = newState.playback.continueWhereYouLeftOff;
   continueWhereYouLeftOffPaused.value = newState.playback.continueWhereYouLeftOffPaused;
   enableSpeakerFill.value = newState.playback.enableSpeakerFill;
@@ -180,7 +182,11 @@ const selectedOutput = computed(() => audioOutput.value?.devices.find(device => 
 const audioOutputHint = computed(() => {
   if (!audioOutput.value) return "Waiting for YouTube Music to list speakers.";
   if (audioOutput.value.error) return audioOutput.value.error;
-  if (audioOutputId.value && !selectedOutput.value) return "Using the system default until your device reconnects.";
+  if (audioOutputId.value && !selectedOutput.value) {
+    return pauseOnOutputDisconnect.value
+      ? "Speaker unavailable. Reconnect it or choose another output, then press Play."
+      : "Using the system default until your device reconnects.";
+  }
   if (!audioOutput.value.devices.length) return "No other audio outputs found.";
   return "Only affects YouTube Music.";
 });
@@ -475,6 +481,15 @@ function stepLastFMAuth() {
               >refresh</button>
             </div>
           </div>
+          <YTMDSetting
+            v-if="audioOutputId"
+            v-model="pauseOnOutputDisconnect"
+            type="checkbox"
+            indented
+            name="Pause when selected speaker disconnects"
+            description="Music stays paused after reconnection until you press Play."
+            @change="store.set('playback.pauseOnOutputDisconnect', pauseOnOutputDisconnect)"
+          />
           <YTMDSetting
             v-model="continueWhereYouLeftOff"
             name="Continue where you left off"

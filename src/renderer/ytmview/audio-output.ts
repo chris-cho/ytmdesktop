@@ -32,6 +32,7 @@ export function startAudioOutput(store: Store<StoreSchema>, report: (state: Audi
 
   let watching = false;
   let preferred: string | undefined;
+  let pauseOnDisconnect = false;
   let devices: AudioOutputState["devices"] | undefined;
   let enumerationError: string | null = null;
   let lastReport: AudioOutputState | undefined;
@@ -39,8 +40,17 @@ export function startAudioOutput(store: Store<StoreSchema>, report: (state: Audi
   let pending = Promise.resolve();
   let queued = false;
 
-  function target() {
-    return !devices || devices.some(device => device.id === preferred) ? preferred ?? "" : "";
+  // The empty string explicitly selects the OS default. Null forbids fallback.
+  function target(): string | null {
+    if (!preferred) return "";
+    if (!devices || devices.some(device => device.id === preferred)) return preferred;
+    return pauseOnDisconnect ? null : "";
+  }
+
+  function pausePlayers() {
+    for (const player of document.querySelectorAll<HTMLMediaElement>("video, audio")) {
+      if (!player.paused) player.pause();
+    }
   }
 
   async function switchPlayer(player: HTMLMediaElement, id: string) {
@@ -69,6 +79,9 @@ export function startAudioOutput(store: Store<StoreSchema>, report: (state: Audi
   }
 
   function route() {
+    // Pause immediately, even while another sink change is still in flight.
+    // Reconnecting only restores the route. Playback resumes at the user's request.
+    if (target() === null) pausePlayers();
     // Coalesce media events while preserving the latest requested output.
     if (queued || preferred === undefined) return;
     queued = true;
@@ -76,15 +89,21 @@ export function startAudioOutput(store: Store<StoreSchema>, report: (state: Audi
       queued = false;
       const id = target();
       const players = [...document.querySelectorAll<HTMLMediaElement>("video, audio")];
-      const changes = await Promise.allSettled(players.map(player => switchPlayer(player, id)));
+      const changes = id === null ? [] : await Promise.allSettled(players.map(player => switchPlayer(player, id)));
       if (queued) return;
       let error = enumerationError;
       if (changes.some((result, i) => result.status === "rejected" && players[i].isConnected)) {
-        // Don't leave a mix of outputs if only one element failed.
-        if (id) await Promise.allSettled(players.map(player => switchPlayer(player, "")));
-        error = players.some(player => player.isConnected && player.sinkId !== "")
-          ? "Could not change all outputs. Refresh to retry."
-          : "Using the system default. Refresh to retry your selected speaker.";
+        if (id && pauseOnDisconnect) {
+          // The device can disappear between discovery and setSinkId.
+          pausePlayers();
+          error = "Could not use the selected speaker. Refresh or choose another output, then press Play.";
+        } else {
+          // Don't leave a mix of outputs if only one element failed.
+          if (id) await Promise.allSettled(players.map(player => switchPlayer(player, "")));
+          error = players.some(player => player.isConnected && player.sinkId !== "")
+            ? "Could not change all outputs. Refresh to retry."
+            : "Using the system default. Refresh to retry your selected speaker.";
+        }
       }
       if (queued || !watching || (!devices && !enumerationError)) return;
       if (lastReport && lastReport.devices === devices && lastReport.error === error) return;
@@ -106,12 +125,16 @@ export function startAudioOutput(store: Store<StoreSchema>, report: (state: Audi
     }
   });
 
-  function select(id: string) {
-    if (preferred === id) return;
+  function select(playback: StoreSchema["playback"]) {
+    const id = playback.audioOutputId ?? "";
+    const pause = playback.pauseOnOutputDisconnect ?? false;
+    if (preferred === id && pauseOnDisconnect === pause) return false;
     preferred = id;
+    pauseOnDisconnect = pause;
     if (id) observer.observe(document, { childList: true, subtree: true });
     else observer.disconnect();
     route();
+    return true;
   }
 
   async function refresh() {
@@ -120,7 +143,7 @@ export function startAudioOutput(store: Store<StoreSchema>, report: (state: Audi
       try {
         const playback = await store.get("playback");
         if (request !== refreshId) return;
-        if (preferred === undefined) select(playback.audioOutputId ?? "");
+        if (preferred === undefined) select(playback);
       } catch {
         if (request === refreshId && watching) report({ devices: [], error: "Could not load your saved output. Refresh to retry." });
         return;
@@ -156,10 +179,7 @@ export function startAudioOutput(store: Store<StoreSchema>, report: (state: Audi
   document.addEventListener("play", onMedia, true);
 
   store.onDidAnyChange(({ playback }) => {
-    const next = playback.audioOutputId ?? "";
-    if (next === preferred) return;
-    select(next);
-    if (!watching || !devices) void refresh();
+    if (select(playback) && (!watching || !devices)) void refresh();
   });
   void refresh();
 

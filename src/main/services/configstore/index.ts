@@ -43,6 +43,7 @@ export default class ConfigStore extends Service {
         },
         playback: {
           audioOutputId: "",
+          pauseOnOutputDisconnect: false,
           continueWhereYouLeftOff: true,
           continueWhereYouLeftOffPaused: true,
           enableSpeakerFill: false,

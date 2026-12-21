@@ -20,7 +20,12 @@ TODO: Write guides for v2. While these may still be helpful they are geared towa
 
 Open **Settings → Playback → Audio output** and choose a connected speaker, headset, or monitor. Only YouTube Music changes outputs. Choose **System default** to follow your computer’s sound settings again.
 
-The app saves the selection locally. If that device disconnects, music falls back to the system default and switches back when the device returns. This works with devices the operating system exposes as audio outputs. It does not require microphone access.
+The app saves the selection locally and works with audio outputs exposed by your operating system. It does not require microphone access.
+
+After selecting a specific output, you can turn on **Pause when selected speaker disconnects**.
+
+- **Off (default)** — Music continues through the system default and switches back when your speaker returns.
+- **On** — When the app detects the speaker is missing or cannot switch to it, playback pauses. Reconnect the speaker or choose a different output, then press **Play**. Reconnecting alone never starts playback.
 
 If a speaker is missing or the switch fails, use the refresh button beside the picker. Identical device names get numbered in the order the system lists them. The app remembers the device ID, so you may need to reselect the device when switching between development and packaged builds.
 
@@ -41,7 +46,7 @@ Open the app in `out/`. For development use `pnpm start`. To build installers us
 
 After packaging, run `pnpm typecheck` and `pnpm exec electron scripts/test-audio-output.cjs`. On headless Linux use `pnpm exec electron --ozone-platform=headless --disable-gpu scripts/test-audio-output.cjs`. These checks use synthetic audio and virtual devices.
 
-For a hardware check, play audio in a separate app on the main monitor and start a song in YTMDesktop. Switch to a second speaker, skip a track and restart YTMDesktop. Verify the separate app stays on the monitor. Unplug the speaker, confirm the fallback, reconnect it, then verify that choosing **System default** clears the preference.
+For a hardware check, play audio in a separate app on the main monitor and start a song in YTMDesktop. Switch to a second speaker, skip a track and restart YTMDesktop. Verify the separate app stays on the monitor. Disconnect and reconnect the speaker with each setting above. Check that the separate app keeps playing and that choosing **System default** clears the speaker preference.
 
 ## Upstream downloads
 
