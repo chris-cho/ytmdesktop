@@ -16,6 +16,21 @@ TODO: Write guides for v2. While these may still be helpful they are geared towa
 2. [FAQ](https://github.com/ytmdesktop/ytmdesktop/wiki/FAQ)
 -->
 
+## Audio output in this fork
+
+Open **Settings → Playback → Audio output** and choose a connected speaker, headset, or monitor. Only YouTube Music changes outputs. Choose **System default** to follow your computer’s sound settings again.
+
+The app saves the selection locally. If that device disconnects, music falls back to the system default and switches back when the device returns. This works with devices the operating system exposes as audio outputs. It does not require microphone access.
+
+The download links below are for upstream releases. To try this change, use Node.js 24 and pnpm from this checkout.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm package
+```
+
+Open the app in `out/`. For a development session use `pnpm start`. To run the offline virtual-speaker test after packaging, use `pnpm exec electron scripts/test-audio-output.cjs`. On headless Linux use `pnpm exec electron --ozone-platform=headless --disable-gpu scripts/test-audio-output.cjs`.
+
 # ⬇️ Download at
 <a href="https://repology.org/project/ytmdesktop/versions">
 	<img type="image/svg" align="right" src="https://repology.org/badge/vertical-allrepos/ytmdesktop.svg" alt="Packaging status"/>

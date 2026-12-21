@@ -10,6 +10,8 @@ import MemoryStore from "../memorystore";
 import { MemoryStoreSchema } from "~shared/store/schema";
 import AppWindowManager from "../windowmanager";
 
+const ytmPartition = app.isPackaged ? "persist:ytmview" : "persist:ytmview-dev";
+
 export type YTMViewManagerEventMap = {
   "status-changed": [];
   "view-recreated": [];
@@ -95,23 +97,18 @@ export default class YTMViewManager extends EventEmitterService<YTMViewManagerEv
     });
 
     //#region Permission handlers
-    session.fromPartition("persist:ytmview").setPermissionCheckHandler((webContents, permission) => {
-      if (webContents == this.ytmView?.webContents) {
-        if (permission === "fullscreen") {
-          return true;
-        }
-      }
-
-      return false;
+    const ytmSession = session.fromPartition(ytmPartition);
+    const allowed = (contents: Electron.WebContents | null, permission: string, isMainFrame: boolean, url: string) => {
+      if (!contents || contents !== this.ytmView?.webContents) return false;
+      if (permission === "fullscreen") return true;
+      // Output selection does not require microphone or camera access.
+      return permission === "speaker-selection" && isMainFrame && URL.parse(url)?.origin === "https://music.youtube.com";
+    };
+    ytmSession.setPermissionCheckHandler((contents, permission, origin, details) => {
+      return allowed(contents, permission, details.isMainFrame, origin);
     });
-    session.fromPartition("persist:ytmview").setPermissionRequestHandler((webContents, permission, callback) => {
-      if (webContents == this.ytmView?.webContents) {
-        if (permission === "fullscreen") {
-          return callback(true);
-        }
-      }
-
-      return callback(false);
+    ytmSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+      callback(allowed(contents, permission, details.isMainFrame, details.requestingUrl));
     });
     //#endregion
   }
@@ -159,7 +156,7 @@ export default class YTMViewManager extends EventEmitterService<YTMViewManagerEv
         webPreferences: {
           sandbox: true,
           contextIsolation: true,
-          partition: app.isPackaged ? "persist:ytmview" : "persist:ytmview-dev",
+          partition: ytmPartition,
           preload: path.join(__dirname, `../preload/windows/ytmview/preload.cjs`),
           devTools: !app.isPackaged ? true : configStore.get("developer.enableDevTools"),
           autoplayPolicy:
@@ -207,6 +204,7 @@ export default class YTMViewManager extends EventEmitterService<YTMViewManagerEv
       });
     });
     this.ytmView.on("webcontents-did-navigate", () => {
+      memoryStore.set("audioOutput", undefined);
       const url = this.ytmView!.webContents!.getURL();
       const urlObj = new URL(url);
       if (urlObj.hostname === "music.youtube.com") {

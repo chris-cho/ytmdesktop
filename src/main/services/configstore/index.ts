@@ -2,7 +2,7 @@ import Conf from "conf";
 import { app, ipcMain } from "electron";
 import log from "electron-log";
 import { StoreSchema, TrayIconStyle } from "~shared/store/schema";
-import { DependencyConstructor, Paths, ValueAtPath } from "~shared/types";
+import { DependencyConstructor } from "~shared/types";
 import Service from "../service";
 import AppWindowManager from "../windowmanager";
 
@@ -42,6 +42,7 @@ export default class ConfigStore extends Service {
           trayIconStyle: TrayIconStyle.Auto
         },
         playback: {
+          audioOutputId: "",
           continueWhereYouLeftOff: true,
           continueWhereYouLeftOffPaused: true,
           enableSpeakerFill: false,

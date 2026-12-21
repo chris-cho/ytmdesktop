@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import KeybindInput from "../../components/KeybindInput.vue";
 import YTMDSetting from "../../components/YTMDSetting.vue";
-import { StoreSchema, TrayIconStyle } from "~shared/store/schema";
+import { MemoryStoreSchema, StoreSchema, TrayIconStyle } from "~shared/store/schema";
 import { AuthToken } from "~shared/integrations/companion-server/types";
 import logo from "~assets/icons/ytmd.png";
 
@@ -50,6 +50,7 @@ const customCSSPath = ref<string>(appearance.customCSSPath);
 const zoom = ref<number>(appearance.zoom);
 const trayIconStyle = ref<number>(appearance.trayIconStyle);
 
+const audioOutputId = ref(playback.audioOutputId ?? "");
 const continueWhereYouLeftOff = ref<boolean>(playback.continueWhereYouLeftOff);
 const continueWhereYouLeftOffPaused = ref<boolean>(playback.continueWhereYouLeftOffPaused);
 const enableSpeakerFill = ref<boolean>(playback.enableSpeakerFill);
@@ -92,6 +93,7 @@ store.onDidAnyChange(async newState => {
   zoom.value = newState.appearance.zoom;
   trayIconStyle.value = newState.appearance.trayIconStyle;
 
+  audioOutputId.value = newState.playback.audioOutputId ?? "";
   continueWhereYouLeftOff.value = newState.playback.continueWhereYouLeftOff;
   continueWhereYouLeftOffPaused.value = newState.playback.continueWhereYouLeftOffPaused;
   enableSpeakerFill.value = newState.playback.enableSpeakerFill;
@@ -140,7 +142,18 @@ const autoUpdaterDisabled = ref<boolean>(await memoryStore.get("autoUpdaterDisab
 
 const lastFMAuthenticationStep = ref<number>(await memoryStore.get("lastFMAuthenticationStep"));
 
+const audioOutput = ref<MemoryStoreSchema["audioOutput"]>(await memoryStore.get("audioOutput"));
+const selectedOutput = computed(() => audioOutput.value?.devices.find(device => device.id === audioOutputId.value));
+const audioOutputHint = computed(() => {
+  if (!audioOutput.value) return "Waiting for YouTube Music to load.";
+  if (audioOutput.value.error) return audioOutput.value.error;
+  if (audioOutputId.value && !selectedOutput.value) return "Using the system default until your device reconnects.";
+  if (!audioOutput.value.devices.length) return "No other audio outputs found.";
+  return "Only affects YouTube Music.";
+});
+
 memoryStore.onStateChanged(newState => {
+  audioOutput.value = newState.audioOutput;
   discordPresenceConnectionFailed.value = newState.discordPresenceConnectionFailed;
 
   shortcutsPlayPauseRegisterFailed.value = newState.shortcutsPlayPauseRegisterFailed;
@@ -419,6 +432,35 @@ function stepLastFMAuth() {
           v-if="currentTab === 3"
           class="playback-tab"
         >
+          <div class="setting audio-output">
+            <div class="name-with-description">
+              <p class="name"><label for="audio-output">Audio output</label></p>
+              <p
+                id="audio-output-hint"
+                class="description"
+                role="status"
+              >{{ audioOutputHint }}</p>
+            </div>
+            <select
+              id="audio-output"
+              v-model="audioOutputId"
+              aria-describedby="audio-output-hint"
+              :title="selectedOutput?.label"
+              @change="store.set('playback.audioOutputId', audioOutputId)"
+            >
+              <option value="">System default</option>
+              <option
+                v-if="audioOutputId && !selectedOutput"
+                :value="audioOutputId"
+                disabled
+              >Saved device (unavailable)</option>
+              <option
+                v-for="device in audioOutput?.devices"
+                :key="device.id"
+                :value="device.id"
+              >{{ device.label }}</option>
+            </select>
+          </div>
           <YTMDSetting
             v-model="continueWhereYouLeftOff"
             name="Continue where you left off"
@@ -945,6 +987,25 @@ function stepLastFMAuth() {
 .name-with-description .description {
   margin-top: 4px;
   color: #969696;
+}
+
+.audio-output {
+  gap: 12px;
+}
+
+.audio-output select {
+  color-scheme: dark;
+  width: 216px;
+  max-width: 48%;
+  flex-shrink: 0;
+  background-color: #212121;
+  color: inherit;
+  font: inherit;
+  padding: 8px;
+  border: 1px solid #414141;
+  border-radius: 4px;
+  text-overflow: ellipsis;
+  cursor: pointer;
 }
 
 .about-tab {
