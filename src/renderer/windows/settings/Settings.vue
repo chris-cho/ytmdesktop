@@ -58,9 +58,22 @@ const progressInTaskbar = ref<boolean>(playback.progressInTaskbar);
 const ratioVolume = ref<boolean>(playback.ratioVolume);
 
 const companionServerEnabled = ref<boolean>(integrations.companionServerEnabled);
-const companionServerAuthTokens = ref<AuthToken[]>(
-  safeStorageAvailable.value ? (JSON.parse(await safeStorage.decryptString(integrations.companionServerAuthTokens)) ?? []) : []
-);
+// An unreadable token list must never be treated as an empty, editable list.
+async function readCompanionTokens(encrypted: string | null): Promise<AuthToken[] | null> {
+  if (!safeStorageAvailable.value) return null;
+  if (encrypted == null) return [];
+  try {
+    const tokens = JSON.parse(await safeStorage.decryptString(encrypted));
+    const fields = ["appId", "appName", "appVersion", "id", "token"];
+    if (!Array.isArray(tokens) || !tokens.every(token => fields.every(field => typeof token?.[field] === "string"))) return null;
+    return tokens;
+  } catch {
+    return null;
+  }
+}
+
+let companionTokenBlob = integrations.companionServerAuthTokens;
+const companionServerAuthTokens = ref<AuthToken[] | null>(await readCompanionTokens(companionTokenBlob));
 const companionServerCORSWildcardEnabled = ref<boolean>(integrations.companionServerCORSWildcardEnabled);
 const discordPresenceEnabled = ref<boolean>(integrations.discordPresenceEnabled);
 const lastFMEnabled = ref<boolean>(integrations.lastFMEnabled);
@@ -80,7 +93,7 @@ const shortcutToggleRepeat = ref<string>(shortcuts.toggleRepeat);
 const lastFMSessionKey = ref<string>(lastFM.sessionKey);
 const scrobblePercent = ref<number>(lastFM.scrobblePercent);
 
-store.onDidAnyChange(async newState => {
+store.onDidAnyChange(newState => {
   disableHardwareAcceleration.value = newState.general.disableHardwareAcceleration;
   hideToTrayOnClose.value = newState.general.hideToTrayOnClose;
   showNotificationOnSongChange.value = newState.general.showNotificationOnSongChange;
@@ -101,9 +114,14 @@ store.onDidAnyChange(async newState => {
   ratioVolume.value = newState.playback.ratioVolume;
 
   companionServerEnabled.value = newState.integrations.companionServerEnabled;
-  companionServerAuthTokens.value = safeStorageAvailable.value
-    ? (JSON.parse(await safeStorage.decryptString(newState.integrations.companionServerAuthTokens)) ?? [])
-    : [];
+  const encrypted = newState.integrations.companionServerAuthTokens;
+  if (encrypted !== companionTokenBlob) {
+    companionTokenBlob = encrypted;
+    companionServerAuthTokens.value = null;
+    void readCompanionTokens(encrypted).then(tokens => {
+      if (encrypted === companionTokenBlob) companionServerAuthTokens.value = tokens;
+    });
+  }
   companionServerCORSWildcardEnabled.value = newState.integrations.companionServerCORSWildcardEnabled;
   discordPresenceEnabled.value = newState.integrations.discordPresenceEnabled;
   lastFMEnabled.value = newState.integrations.lastFMEnabled;
@@ -247,13 +265,12 @@ async function restartDiscordPresence() {
 }
 
 async function deleteCompanionAuthToken(appId: string) {
-  const index = companionServerAuthTokens.value.findIndex(token => token.appId === appId);
-  if (index > -1) {
-    companionServerAuthTokens.value.splice(index, 1);
-  }
-
-  if (safeStorageAvailable.value)
-    store.set("integrations.companionServerAuthTokens", await safeStorage.encryptString(JSON.stringify(companionServerAuthTokens.value)));
+  const tokens = companionServerAuthTokens.value;
+  if (!tokens || !safeStorageAvailable.value) return;
+  const remaining = tokens.filter(token => token.appId !== appId);
+  if (remaining.length === tokens.length) return;
+  const encrypted = await safeStorage.encryptString(JSON.stringify(remaining));
+  if (tokens === companionServerAuthTokens.value && safeStorageAvailable.value) store.set("integrations.companionServerAuthTokens", encrypted);
 }
 
 function removeCustomCSSPath() {
@@ -524,11 +541,13 @@ function stepLastFMAuth() {
             type="checkbox"
             indented
             name="Enable companion authorization"
+            :disabled="companionServerAuthTokens === null"
+            disabled-message="Saved companion authorizations could not be read. Reopen Settings to try again."
             description="Automatically disables after the first successful authorization or 5 minutes has passed"
             @change="memorySettingsChanged"
           />
           <YTMDSetting
-            v-if="companionServerEnabled && safeStorageAvailable"
+            v-if="companionServerEnabled && safeStorageAvailable && companionServerAuthTokens !== null"
             type="custom"
             flex-column
             indented
