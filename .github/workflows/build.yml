@@ -1,55 +1,44 @@
----
-name: Application Build
+name: Package Apple Silicon build
 
 on:
-  - push
-  - pull_request
+  push:
+    branches: ['build/arm64-0512de8']
+
+permissions:
+  contents: read
 
 jobs:
-  build:
-    strategy:
-      matrix:
-        os:
-          [
-            { name: "linux", image: "ubuntu-24.04", arch: "x64" },
-            { name: "linux", image: "ubuntu-24.04-arm", arch: "arm64" },
-            { name: "windows", image: "windows-2025", arch: "x64" },
-            { name: "windows", image: "windows-11-arm", arch: "arm64" },
-            { name: "macos", image: "macos-26-intel", arch: "x64" },
-            { name: "macos", image: "macos-26", arch: "arm64" },
-          ]
-      fail-fast: false
-
-    runs-on: ${{ matrix.os.image }}
-
+  package-arm64:
+    runs-on: macos-26-intel
+    timeout-minutes: 20
     steps:
-      - name: Github checkout
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: 0512de886f33408212108a148b12aeea60036f01
+          persist-credentials: false
 
-      - name: Setup pnpm
-        uses: pnpm/setup@v3
+      - uses: pnpm/setup@v3
         with:
           runtime: node@lts
-          cache: true
 
-      - name: Install libdbus
-        if: matrix.os.name == 'linux'
-        run: sudo apt-get install libdbus-1-dev pkg-config -y
+      - name: Install build tools and ARM64 dependencies
+        run: |
+          printf '\nsupportedArchitectures:\n  os: [darwin]\n  cpu: [x64, arm64]\n' >> pnpm-workspace.yaml
+          pnpm install --frozen-lockfile
+          test -f node_modules/@xosms/xosms-darwin-arm64/xosms.darwin-arm64.node
 
-      - name: Make (${{ matrix.os.arch }})
-        env:
-          YTMD_UPDATE_FEED_OWNER: ${{ vars.YTMD_UPDATE_FEED_OWNER }}
-          YTMD_UPDATE_FEED_REPOSITORY: ${{ vars.YTMD_UPDATE_FEED_REPOSITORY }}
-          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
-          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
-        run: pnpm make --arch ${{ matrix.os.arch }}
+      - name: Package and check Apple Silicon binaries
+        run: |
+          pnpm make --arch arm64
+          contents="out/YouTube Music Desktop App-darwin-arm64/YouTube Music Desktop App.app/Contents"
+          lipo -verify_arch arm64 "$contents/MacOS/youtube-music-desktop-app"
+          lipo -verify_arch arm64 "$contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework"
+          lipo -verify_arch arm64 "$contents/Resources/app.asar.unpacked/node_modules/@xosms/xosms-darwin-arm64/xosms.darwin-arm64.node"
+          codesign --display --verbose=2 "$contents/MacOS/youtube-music-desktop-app"
+          shasum -a 256 out/make/zip/darwin/arm64/*.zip
 
-      - name: Upload artifacts (${{ matrix.os.arch }})
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
-          name: dist-${{ matrix.os.name }}-${{ matrix.os.arch }}
-          path: |
-            out/make/squirrel.windows/${{ matrix.os.arch }}/*.exe
-            out/make/deb/${{ matrix.os.arch }}/*.deb
-            out/make/rpm/${{ matrix.os.arch }}/*.rpm
-            out/make/zip/darwin/${{ matrix.os.arch }}/*.zip
+          name: dist-macos-arm64
+          path: out/make/zip/darwin/arm64/*.zip
+          if-no-files-found: error
