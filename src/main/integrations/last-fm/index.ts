@@ -23,6 +23,7 @@ export default class LastFM extends Integration {
   private playerSignalFunction: ((signal: PlayerSignal) => void) | null = null;
 
   private lastFMClient?: LastFMClient;
+  private authenticate?: () => Promise<void>;
 
   private currentVideoId: string | null = null
   private scrobbleTimeRequired = -1;
@@ -65,7 +66,7 @@ export default class LastFM extends Integration {
     playerStateStore.on("state-changed", this.playerStateFunction);
     playerStateStore.on("player-signal", this.playerSignalFunction);
 
-    ipcMain.on("lastfm:authenticate", async () => {
+    this.authenticate = async () => {
       const authStep = memoryStore.get("lastFMAuthenticationStep");
       if (authStep === 0) {
         memoryStore.set("lastFMAuthenticationStep", 1);
@@ -83,10 +84,13 @@ export default class LastFM extends Integration {
         this.saveSettings();
         memoryStore.set("lastFMAuthenticationStep", 2);
       }
-    });
+    };
+    ipcMain.on("lastfm:authenticate", this.authenticate);
   }
 
   public onDisabled(): void {
+    if (this.authenticate) ipcMain.off("lastfm:authenticate", this.authenticate);
+    this.authenticate = undefined;
     const playerStateStore = this.getService(PlayerStateStore);
     if (this.playerStateFunction) playerStateStore.off("state-changed", this.playerStateFunction);
     if (this.playerSignalFunction) playerStateStore.off("player-signal", this.playerSignalFunction);
@@ -96,21 +100,12 @@ export default class LastFM extends Integration {
     const configStore = this.getService(ConfigStore);
     const decryptedValues = configStore.get("lastfm");
 
-    // Grab the session key and token from the store and decrypt them
+    // The session key is persisted. The temporary login token lives only in memory.
     if (decryptedValues.sessionKey) {
       try {
         decryptedValues.sessionKey = (await safeStorage.decryptStringAsync(Buffer.from(decryptedValues.sessionKey, "hex"))).result;
       } catch (e) {
         decryptedValues.sessionKey = null;
-        log.error(e);
-      }
-    }
-
-    if (decryptedValues.token) {
-      try {
-        decryptedValues.token = (await safeStorage.decryptStringAsync(Buffer.from(decryptedValues.token, "hex"))).result;
-      } catch (e) {
-        decryptedValues.token = null;
         log.error(e);
       }
     }

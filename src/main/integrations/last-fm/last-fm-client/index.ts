@@ -125,14 +125,17 @@ export default class LastFMClient {
       }
 
       const strippedParams = Object.fromEntries(
-        Object.entries(params).filter(([_, value]) => value != null && value != undefined),
+        Object.entries(params).filter(([, value]) => value != null).map(([key, value]) => [key, String(value)]),
       );
-      const body = {
+      const body: Record<string, string> = {
         ...strippedParams,
         method,
         api_key: this.apiKey,
       };
-      if (authenticated) body.sk = this.sessionKey;
+      if (authenticated) {
+        if (!this.sessionKey) throw new Error("Last.fm requires an active session");
+        body.sk = this.sessionKey;
+      }
       body.api_sig = this.sign(body);
       body.format = "json";
 
