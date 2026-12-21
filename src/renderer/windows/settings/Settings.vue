@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 import KeybindInput from "../../components/KeybindInput.vue";
 import YTMDSetting from "../../components/YTMDSetting.vue";
-import { MemoryStoreSchema, StoreSchema, TrayIconStyle } from "~shared/store/schema";
+import { AudioOutputState, StoreSchema, TrayIconStyle } from "~shared/store/schema";
 import { AuthToken } from "~shared/integrations/companion-server/types";
 import logo from "~assets/icons/ytmd.png";
 
@@ -18,6 +18,14 @@ const processVersions = window.ytmd.processVersions;
 const isDarwin = window.ytmd.isDarwin;
 const isLinux = window.ytmd.isLinux;
 
+const tabs = [
+  { id: 1, label: "General", icon: "settings_applications" },
+  { id: 2, label: "Appearance", icon: "brush" },
+  { id: 3, label: "Playback", icon: "music_note" },
+  { id: 4, label: "Integrations", icon: "wifi_tethering" },
+  { id: 5, label: "Shortcuts", icon: "keyboard" },
+  { id: 99, label: "About", icon: "info" }
+];
 const currentTab = ref(1);
 const requiresRestart = ref(false);
 const checkingForUpdate = ref(false);
@@ -160,10 +168,17 @@ const autoUpdaterDisabled = ref<boolean>(await memoryStore.get("autoUpdaterDisab
 
 const lastFMAuthenticationStep = ref<number>(await memoryStore.get("lastFMAuthenticationStep"));
 
-const audioOutput = ref<MemoryStoreSchema["audioOutput"]>(await memoryStore.get("audioOutput"));
+const audioOutput = ref<AudioOutputState>();
+window.ytmd.onAudioOutput(state => {
+  audioOutput.value = state;
+});
+function refreshAudioOutput() {
+  audioOutput.value = undefined;
+  window.ytmd.watchAudioOutput(true);
+}
 const selectedOutput = computed(() => audioOutput.value?.devices.find(device => device.id === audioOutputId.value));
 const audioOutputHint = computed(() => {
-  if (!audioOutput.value) return "Waiting for YouTube Music to load.";
+  if (!audioOutput.value) return "Waiting for YouTube Music to list speakers.";
   if (audioOutput.value.error) return audioOutput.value.error;
   if (audioOutputId.value && !selectedOutput.value) return "Using the system default until your device reconnects.";
   if (!audioOutput.value.devices.length) return "No other audio outputs found.";
@@ -171,7 +186,6 @@ const audioOutputHint = computed(() => {
 });
 
 memoryStore.onStateChanged(newState => {
-  audioOutput.value = newState.audioOutput;
   discordPresenceConnectionFailed.value = newState.discordPresenceConnectionFailed;
 
   shortcutsPlayPauseRegisterFailed.value = newState.shortcutsPlayPauseRegisterFailed;
@@ -278,6 +292,8 @@ function removeCustomCSSPath() {
 }
 
 function changeTab(newTab: number) {
+  if (newTab === 3) refreshAudioOutput();
+  else if (currentTab.value === 3) window.ytmd.watchAudioOutput(false);
   currentTab.value = newTab;
 }
 
@@ -309,45 +325,17 @@ function stepLastFMAuth() {
 <template>
   <div class="settings-container">
     <div class="content-container">
-      <ul class="sidebar">
-        <li
-          :class="{ active: currentTab === 1 }"
-          @click="changeTab(1)"
+      <nav class="sidebar" aria-label="Settings">
+        <button
+          v-for="tab in tabs"
+          :key="tab.id"
+          type="button"
+          :aria-current="currentTab === tab.id ? 'page' : undefined"
+          @click="changeTab(tab.id)"
         >
-          <span class="material-symbols-outlined">settings_applications</span>General
-        </li>
-        <li
-          :class="{ active: currentTab === 2 }"
-          @click="changeTab(2)"
-        >
-          <span class="material-symbols-outlined">brush</span>Appearance
-        </li>
-        <li
-          :class="{ active: currentTab === 3 }"
-          @click="changeTab(3)"
-        >
-          <span class="material-symbols-outlined">music_note</span>Playback
-        </li>
-        <li
-          :class="{ active: currentTab === 4 }"
-          @click="changeTab(4)"
-        >
-          <span class="material-symbols-outlined">wifi_tethering</span>Integrations
-        </li>
-        <li
-          :class="{ active: currentTab === 5 }"
-          @click="changeTab(5)"
-        >
-          <span class="material-symbols-outlined">keyboard</span>Shortcuts
-        </li>
-        <span class="push" />
-        <li
-          :class="{ active: currentTab === 99 }"
-          @click="changeTab(99)"
-        >
-          <span class="material-symbols-outlined">info</span>About
-        </li>
-      </ul>
+          <span class="material-symbols-outlined" aria-hidden="true">{{ tab.icon }}</span>{{ tab.label }}
+        </button>
+      </nav>
       <div class="content">
         <div
           v-if="requiresRestart"
@@ -458,25 +446,34 @@ function stepLastFMAuth() {
                 role="status"
               >{{ audioOutputHint }}</p>
             </div>
-            <select
-              id="audio-output"
-              v-model="audioOutputId"
-              aria-describedby="audio-output-hint"
-              :title="selectedOutput?.label"
-              @change="store.set('playback.audioOutputId', audioOutputId)"
-            >
-              <option value="">System default</option>
-              <option
-                v-if="audioOutputId && !selectedOutput"
-                :value="audioOutputId"
-                disabled
-              >Saved device (unavailable)</option>
-              <option
-                v-for="device in audioOutput?.devices"
-                :key="device.id"
-                :value="device.id"
-              >{{ device.label }}</option>
-            </select>
+            <div class="output-controls">
+              <select
+                id="audio-output"
+                v-model="audioOutputId"
+                aria-describedby="audio-output-hint"
+                :title="selectedOutput?.label"
+                @change="store.set('playback.audioOutputId', audioOutputId)"
+              >
+                <option value="">System default</option>
+                <option
+                  v-if="audioOutputId && !selectedOutput"
+                  :value="audioOutputId"
+                  disabled
+                >{{ audioOutput ? "Saved device (unavailable)" : "Saved device" }}</option>
+                <option
+                  v-for="device in audioOutput?.devices"
+                  :key="device.id"
+                  :value="device.id"
+                >{{ device.label }}</option>
+              </select>
+              <button
+                type="button"
+                class="refresh-output material-symbols-outlined"
+                aria-label="Refresh speakers and retry selection"
+                title="Refresh speakers and retry selection"
+                @click="refreshAudioOutput"
+              >refresh</button>
+            </div>
           </div>
           <YTMDSetting
             v-model="continueWhereYouLeftOff"
@@ -591,7 +588,7 @@ function stepLastFMAuth() {
               v-if="companionServerAuthTokens.length === 0"
               class="no-authorized-companions"
             >
-              <td>No authorized companions</td>
+              No authorized companions
             </div>
           </YTMDSetting>
           <YTMDSetting
@@ -944,7 +941,6 @@ function stepLastFMAuth() {
 .sidebar {
   width: 25%;
   min-width: 25%;
-  list-style-type: none;
   margin: unset;
   padding: unset;
   height: 100%;
@@ -953,7 +949,11 @@ function stepLastFMAuth() {
   flex-direction: column;
 }
 
-.sidebar li {
+.sidebar button {
+  margin: 0;
+  background: transparent;
+  border-radius: 0;
+  font: inherit;
   display: flex;
   align-items: center;
   padding: 16px;
@@ -961,7 +961,7 @@ function stepLastFMAuth() {
   color: #bbbbbb;
 }
 
-.sidebar li .material-symbols-outlined {
+.sidebar button .material-symbols-outlined {
   font-size: 28px;
   font-variation-settings:
     "FILL" 0,
@@ -970,21 +970,27 @@ function stepLastFMAuth() {
     "opsz" 28;
 }
 
-.sidebar li:hover {
+.sidebar button:hover {
   background-color: #111111;
 }
 
-.sidebar li.active {
+.sidebar button[aria-current] {
   background-color: #212121;
   color: #eeeeee;
 }
 
-.sidebar li .material-symbols-outlined {
+.sidebar button .material-symbols-outlined {
   margin-right: 8px;
 }
 
-.sidebar .push {
-  flex-grow: 1;
+.sidebar button:last-child {
+  margin-top: auto;
+}
+
+.sidebar button:focus-visible,
+.output-controls :focus-visible {
+  outline: 2px solid #eeeeee;
+  outline-offset: -2px;
 }
 
 .setting {
@@ -1012,11 +1018,18 @@ function stepLastFMAuth() {
   gap: 12px;
 }
 
+.output-controls {
+  display: flex;
+  gap: 6px;
+  width: 260px;
+  max-width: 50%;
+  flex-shrink: 0;
+}
+
 .audio-output select {
   color-scheme: dark;
-  width: 216px;
-  max-width: 48%;
-  flex-shrink: 0;
+  flex: 1;
+  min-width: 0;
   background-color: #212121;
   color: inherit;
   font: inherit;
@@ -1025,6 +1038,23 @@ function stepLastFMAuth() {
   border-radius: 4px;
   text-overflow: ellipsis;
   cursor: pointer;
+}
+
+.refresh-output {
+  margin: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  background: transparent;
+  border: 1px solid #414141;
+  border-radius: 4px;
+  color: inherit;
+  cursor: pointer;
+}
+
+.refresh-output:hover {
+  background: #212121;
 }
 
 .about-tab {

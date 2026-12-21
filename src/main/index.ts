@@ -365,6 +365,7 @@ app.on("ready", async () => {
         }
       }
     });
+    ytmViewManager.bindAudioOutputSettings(settingsWindow.webContents!);
     settingsWindow.setWindowOpenHandler(details => {
       if (details.url === "https://github.com/ytmdesktop/ytmdesktop" || details.url === "https://ytmdesktop.github.io/") {
         shell.openExternal(details.url);

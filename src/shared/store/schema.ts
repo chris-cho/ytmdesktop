@@ -68,12 +68,12 @@ export type StoreSchema = {
   };
 };
 
-export type MemoryStoreSchema = {
-  audioOutput?: {
-    devices: { id: string; label: string }[];
-    error: string | null;
-  };
+export type AudioOutputState = {
+  devices: { id: string; label: string }[];
+  error: string | null;
+};
 
+export type MemoryStoreSchema = {
   discordPresenceConnectionFailed: boolean;
 
   shortcutsPlayPauseRegisterFailed: boolean;
